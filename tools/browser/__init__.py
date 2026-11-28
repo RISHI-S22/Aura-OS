@@ -1,28 +1,54 @@
 from typing import Any, Dict, List, Optional
 
 class UniversalBrowserPrimitive:
-    """General-purpose browser perception and action primitive using accessibility trees."""
+    """General-purpose web perception and interaction via persistent ARIA accessibility snapshots."""
 
-    @staticmethod
-    def parse_interactive_nodes(accessibility_snapshot: Dict[str, Any]) -> List[Dict[str, str]]:
-        nodes: List[Dict[str, str]] = []
-        interactive_roles = {
-            "button", "link", "textbox", "searchbox",
-            "combobox", "menuitem", "checkbox", "tab",
-        }
+    INTERACTIVE_ROLES = {
+        "button", "link", "textbox", "searchbox", "combobox",
+        "checkbox", "radio", "menuitem", "tab", "option",
+    }
 
-        def walk(node: Dict[str, Any]):
+    _playwright = None
+    _browser = None
+    _page = None
+
+    @classmethod
+    def parse_interactive_nodes(cls, snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
+        results: List[Dict[str, Any]] = []
+
+        def _walk(node: Dict[str, Any]):
             if not isinstance(node, dict):
                 return
-            role = str(node.get("role", "")).lower()
-            name = str(node.get("name", "")).strip()
-            if role in interactive_roles and name:
-                nodes.append({"role": role, "name": name})
+            role = (node.get("role") or "").lower()
+            name = (node.get("name") or "").strip()
+            if role in cls.INTERACTIVE_ROLES and name:
+                results.append({"role": role, "name": name})
             for child in node.get("children", []):
-                walk(child)
+                _walk(child)
 
-        walk(accessibility_snapshot)
-        return nodes
+        _walk(snapshot)
+        return results
+
+    @classmethod
+    async def _ensure_page(cls):
+        if cls._page is not None and not cls._page.is_closed():
+            return cls._page
+        from playwright.async_api import async_playwright
+
+        cls._playwright = await async_playwright().start()
+        cls._browser = await cls._playwright.chromium.launch(headless=False)
+        cls._page = await cls._browser.new_page()
+        return cls._page
+
+    @classmethod
+    async def close_session(cls):
+        if cls._browser:
+            await cls._browser.close()
+        if cls._playwright:
+            await cls._playwright.stop()
+        cls._page = None
+        cls._browser = None
+        cls._playwright = None
 
     async def execute_browser_action(
         self,
@@ -32,26 +58,23 @@ class UniversalBrowserPrimitive:
         action: str = "inspect",
         text: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Executes generic ARIA-role interactions on any live webpage via Playwright."""
+        """Executes generic ARIA actions on a persistent live Playwright page."""
         try:
-            from playwright.async_api import async_playwright
-        except ImportError:
-            return {"status": "skipped", "reason": "playwright not installed in environment"}
-
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-            page = await browser.new_page()
+            page = await self._ensure_page()
             if url:
-                await page.goto(url, wait_until="domcontentloaded")
-            if action == "click" and role and name:
-                await page.get_by_role(role, name=name).first.click()
-            elif action == "fill" and role and name and text is not None:
-                await page.get_by_role(role, name=name).first.fill(text)
+                await page.goto(url, wait_until="domcontentloaded", timeout=20000)
+
+            if role and name and action == "click":
+                await page.get_by_role(role, name=name).first.click(timeout=8000)
+            elif role and name and action == "fill" and text is not None:
+                await page.get_by_role(role, name=name).first.fill(text, timeout=8000)
+
             snapshot = await page.accessibility.snapshot() or {}
-            title = await page.title()
-            await browser.close()
+            interactive = self.parse_interactive_nodes(snapshot)
             return {
                 "status": "success",
-                "title": title,
-                "interactive_elements": self.parse_interactive_nodes(snapshot)[:25],
+                "url": page.url,
+                "interactive_elements": interactive,
             }
+        except Exception as exc:
+            return {"status": "error", "reason": str(exc)}
