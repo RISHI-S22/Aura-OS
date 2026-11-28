@@ -1,14 +1,16 @@
-from typing import Any, Dict, List
+import time
+from typing import Any, Dict, List, Optional
 from agents.base.base_agent import BaseAgent
 from agents.computer.action_planner import DesktopActionPlanner
 from agents.computer.screen_analyzer import ScreenAnalyzer
 from core.verification.screen_delta import ScreenDeltaVerifier
 from tools.computer import UniversalDesktopPrimitive
 from tools.vision.screen_capture import LiveScreenCapture
+from tools.vision.som_annotator import SetOfMarksAnnotator
 from tools.vision.som_grounding import SetOfMarksGrounder
 
 class DesktopAgent(BaseAgent):
-    """Autonomous desktop agent operating arbitrary Windows apps via UIA + OCR + Set-of-Marks."""
+    """Autonomous desktop agent operating arbitrary Windows apps via multimodal UIA + OCR + SoM."""
 
     def __init__(self, max_steps: int = 5):
         super().__init__(name="desktop_agent", description="General-purpose Windows OS application controller")
@@ -25,6 +27,7 @@ class DesktopAgent(BaseAgent):
 
         history: List[Dict[str, Any]] = []
         actionable: List[Dict[str, Any]] = []
+        feedback: Optional[str] = None
 
         for step_idx in range(self.max_steps):
             screenshot_path = task.get("screenshot_path", "")
@@ -34,6 +37,9 @@ class DesktopAgent(BaseAgent):
             perception = self.analyzer.analyze(raw_controls, screenshot_path=screenshot_path)
             actionable = perception["actionable_controls"]
             marks = SetOfMarksGrounder.build_grounded_elements(actionable, perception["ocr_blocks"])
+
+            annotated_path = SetOfMarksAnnotator.annotate_image(screenshot_path, marks) if screenshot_path else None
+            annotated_b64 = SetOfMarksAnnotator.encode_base64_png(annotated_path)
             before_sig = ScreenDeltaVerifier.compute_state_signature(actionable)
 
             decision = self.action_planner.decide_next_action(
@@ -41,6 +47,8 @@ class DesktopAgent(BaseAgent):
                 controls=actionable,
                 ocr_blocks=perception["ocr_blocks"],
                 grounded_marks=marks,
+                annotated_image_b64=annotated_b64,
+                previous_feedback=feedback,
             )
             coords = None
             if decision.get("mark_id") is not None:
@@ -58,21 +66,23 @@ class DesktopAgent(BaseAgent):
                 history.append({
                     "step": step_idx + 1,
                     "before_sig": before_sig,
-                    "screenshot": screenshot_path or None,
+                    "screenshot": annotated_path or screenshot_path or None,
                     "state_changed": False,
                     "decision": decision,
                     "actuation": act_result,
                 })
                 break
 
+            time.sleep(0.4)
             next_controls = UniversalDesktopPrimitive.capture_active_window_controls()
             next_actionable = self.analyzer.analyze(next_controls)["actionable_controls"]
             changed = ScreenDeltaVerifier.has_state_changed(actionable, next_actionable)
 
+            feedback = None if changed else f"Action '{decision.get('action')}' on '{decision.get('target_name')}' caused no UI state delta; try an alternate control or mark_id."
             history.append({
                 "step": step_idx + 1,
                 "before_sig": before_sig,
-                "screenshot": screenshot_path or None,
+                "screenshot": annotated_path or screenshot_path or None,
                 "state_changed": changed,
                 "decision": decision,
                 "actuation": act_result,
