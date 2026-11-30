@@ -15,6 +15,7 @@ from core.planning.dependency_graph import DependencyGraph
 from core.planning.task_planner import planner
 from core.verification.action_checker import ActionChecker
 from memory.manager import memory_manager
+from tools.browser import UniversalBrowserPrimitive
 
 app = FastAPI(
     title="AURA OS API",
@@ -268,3 +269,12 @@ def approve_request(req: ApprovalRequest):
     if ApprovalGate.approve(req.request_id):
         return {"status": "approved", "request_id": req.request_id}
     raise HTTPException(status_code=404, detail="Approval request not found")
+
+@app.post("/api/v1/browser/close")
+async def close_browser_session():
+    await UniversalBrowserPrimitive.close_session()
+    return {"status": "closed"}
+
+@app.on_event("shutdown")
+async def shutdown_browser_session():
+    await UniversalBrowserPrimitive.close_session()
