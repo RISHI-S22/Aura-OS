@@ -1,6 +1,8 @@
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Optional
 from agents.base.base_agent import BaseAgent
 from agents.browser.navigation_agent import NavigationAgent
+from core.verification.screen_delta import ScreenDeltaVerifier
 from tools.browser import UniversalBrowserPrimitive
 
 class BrowserAgent(BaseAgent):
@@ -12,34 +14,87 @@ class BrowserAgent(BaseAgent):
         self.navigator = NavigationAgent()
         self.max_steps = max_steps
 
+    @staticmethod
+    def _extract_url(task: Dict[str, Any]) -> Optional[str]:
+        if task.get("url"):
+            return str(task["url"])
+        match = re.search(r"https?://[^\s\"']+", task.get("title", ""))
+        return match.group(0) if match else None
+
     async def run(self, task: Dict[str, Any]) -> Dict[str, Any]:
         goal = task.get("title", "")
-        url = task.get("url")
+        url = self._extract_url(task)
+        live_mode = bool(task.get("live_os", False))
         snapshot = task.get("ui_snapshot", {})
         trace: List[Dict[str, Any]] = []
+        feedback: Optional[str] = None
 
         interactive_elements = self.browser_primitive.parse_interactive_nodes(snapshot)
-        for step_idx in range(self.max_steps):
-            next_step = self.navigator.decide_next_action(goal, interactive_elements)
-            trace.append({"step": step_idx + 1, "action": next_step})
+        current_url = url or ""
 
-            if url and next_step.get("action") in ("click", "fill"):
+        if url and live_mode and not interactive_elements:
+            init_res = await self.browser_primitive.execute_browser_action(url=url, action="inspect")
+            if init_res.get("status") == "success":
+                interactive_elements = init_res.get("interactive_elements", [])
+                current_url = init_res.get("url", current_url)
+
+        for step_idx in range(self.max_steps):
+            before_sig = ScreenDeltaVerifier.compute_state_signature(interactive_elements)
+            next_step = self.navigator.decide_next_action(
+                goal=goal,
+                interactive_elements=interactive_elements,
+                current_url=current_url,
+                previous_feedback=feedback,
+            )
+
+            if next_step.get("action") == "done" or not (url or live_mode):
+                trace.append({
+                    "step": step_idx + 1,
+                    "before_sig": before_sig,
+                    "state_changed": False,
+                    "action": next_step,
+                })
+                break
+
+            if next_step.get("action") in ("click", "fill"):
                 live_res = await self.browser_primitive.execute_browser_action(
-                    url=url if step_idx == 0 else None,
+                    url=url if step_idx == 0 and not current_url else None,
                     role=next_step.get("role"),
                     name=next_step.get("name"),
                     action=next_step["action"],
                     text=next_step.get("text"),
                 )
                 if live_res.get("status") == "success":
-                    interactive_elements = live_res.get("interactive_elements", [])
+                    next_elements = live_res.get("interactive_elements", [])
+                    changed = ScreenDeltaVerifier.has_state_changed(interactive_elements, next_elements)
+                    feedback = (
+                        None
+                        if changed
+                        else f"ARIA action '{next_step.get('action')}' on '{next_step.get('name')}' caused no DOM delta; pick an alternate element."
+                    )
+                    trace.append({
+                        "step": step_idx + 1,
+                        "before_sig": before_sig,
+                        "state_changed": changed,
+                        "action": next_step,
+                    })
+                    interactive_elements = next_elements
+                    current_url = live_res.get("url", current_url)
                     continue
+
+            trace.append({
+                "step": step_idx + 1,
+                "before_sig": before_sig,
+                "state_changed": False,
+                "action": next_step,
+            })
             break
 
         return {
             "status": "success",
             "agent": self.name,
             "goal": goal,
+            "url": current_url,
             "perceived_elements_count": len(interactive_elements),
             "interactive_elements": interactive_elements[:20],
             "planned_action": trace[-1]["action"] if trace else {"action": "done"},

@@ -1,23 +1,38 @@
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from core.model_router.router import model_router
 
 class NavigationAgent:
-    """Selects universal ARIA browser actions dynamically using LLM reasoning."""
+    """Selects universal ARIA browser actions dynamically without site-specific selectors."""
 
     SYSTEM_PROMPT = (
-        "You are an autonomous web navigation module. Given a user goal and a list of "
-        "live interactive ARIA elements (role and name), return valid JSON with keys: "
-        "'action' ('click' | 'fill' | 'done'), 'role', 'name', and optional 'text'."
+        "You are an autonomous web navigation module. Given a goal, current URL, interactive ARIA "
+        "elements (role + name), and optional previous_feedback, return valid JSON with keys: "
+        "'action' ('click' | 'fill' | 'done'), 'role', 'name', and optional 'text'. "
+        "If previous_feedback reports no DOM state change, pick a different element or return 'done'."
     )
 
-    def decide_next_action(self, goal: str, elements: List[Dict[str, str]]) -> Dict[str, Any]:
-        if not elements:
-            return {"action": "done", "reason": "No interactive elements perceived"}
+    def decide_next_action(
+        self,
+        goal: str,
+        interactive_elements: List[Dict[str, Any]],
+        current_url: str = "",
+        previous_feedback: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if not interactive_elements:
+            return {"action": "done", "reason": "No interactive ARIA nodes available"}
 
         messages = [
             {"role": "system", "content": self.SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps({"goal": goal, "elements": elements[:20]})},
+            {
+                "role": "user",
+                "content": json.dumps({
+                    "goal": goal,
+                    "current_url": current_url,
+                    "interactive_elements": interactive_elements[:30],
+                    "previous_feedback": previous_feedback,
+                }),
+            },
         ]
         try:
             resp = model_router.completion(
@@ -26,5 +41,6 @@ class NavigationAgent:
             )
             return json.loads(resp.choices[0].message.content)
         except Exception:
-            first = elements[0]
-            return {"action": "click", "role": first["role"], "name": first["name"]}
+            first = interactive_elements[0]
+            act = "fill" if first.get("role") in ("textbox", "searchbox", "combobox") else "click"
+            return {"action": act, "role": first.get("role", "button"), "name": first.get("name", "")}
