@@ -15,11 +15,13 @@ class NavigationAgent:
     def decide_next_action(
         self,
         goal: str,
-        interactive_elements: List[Dict[str, Any]],
+        interactive_elements: Optional[List[Dict[str, Any]]] = None,
         current_url: str = "",
         previous_feedback: Optional[str] = None,
+        elements: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        if not interactive_elements:
+        nodes = interactive_elements if interactive_elements is not None else (elements or [])
+        if not nodes:
             return {"action": "done", "reason": "No interactive ARIA nodes available"}
 
         messages = [
@@ -29,7 +31,7 @@ class NavigationAgent:
                 "content": json.dumps({
                     "goal": goal,
                     "current_url": current_url,
-                    "interactive_elements": interactive_elements[:30],
+                    "interactive_elements": nodes[:30],
                     "previous_feedback": previous_feedback,
                 }),
             },
@@ -41,6 +43,6 @@ class NavigationAgent:
             )
             return json.loads(resp.choices[0].message.content)
         except Exception:
-            first = interactive_elements[0]
+            first = nodes[0]
             act = "fill" if first.get("role") in ("textbox", "searchbox", "combobox") else "click"
             return {"action": act, "role": first.get("role", "button"), "name": first.get("name", "")}

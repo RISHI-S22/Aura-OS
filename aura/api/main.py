@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import uuid
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,10 +18,16 @@ from core.verification.action_checker import ActionChecker
 from memory.manager import memory_manager
 from tools.browser import UniversalBrowserPrimitive
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    await UniversalBrowserPrimitive.close_session()
+
 app = FastAPI(
     title="AURA OS API",
     description="Autonomous Universal Reasoning Assistant Central Brain Endpoint",
     version="0.7.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -275,6 +282,3 @@ async def close_browser_session():
     await UniversalBrowserPrimitive.close_session()
     return {"status": "closed"}
 
-@app.on_event("shutdown")
-async def shutdown_browser_session():
-    await UniversalBrowserPrimitive.close_session()
