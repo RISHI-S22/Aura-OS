@@ -4,9 +4,10 @@ from agents.base.base_agent import BaseAgent
 from agents.browser.navigation_agent import NavigationAgent
 from core.verification.screen_delta import ScreenDeltaVerifier
 from tools.browser import UniversalBrowserPrimitive
+from tools.vision.som_annotator import SetOfMarksAnnotator
 
 class BrowserAgent(BaseAgent):
-    """Autonomous browser agent operating via iterative ARIA accessibility tree perception."""
+    """Autonomous browser agent operating via iterative multimodal ARIA + screenshot perception."""
 
     def __init__(self, max_steps: int = 5):
         super().__init__(name="browser_agent", description="General-purpose web navigation and interaction agent")
@@ -31,26 +32,32 @@ class BrowserAgent(BaseAgent):
 
         interactive_elements = self.browser_primitive.parse_interactive_nodes(snapshot)
         current_url = url or ""
+        screenshot_path: Optional[str] = None
 
         if url and live_mode and not interactive_elements:
             init_res = await self.browser_primitive.execute_browser_action(url=url, action="inspect")
             if init_res.get("status") == "success":
                 interactive_elements = init_res.get("interactive_elements", [])
                 current_url = init_res.get("url", current_url)
+                screenshot_path = init_res.get("screenshot")
 
         for step_idx in range(self.max_steps):
             before_sig = ScreenDeltaVerifier.compute_state_signature(interactive_elements)
+            screenshot_b64 = SetOfMarksAnnotator.encode_base64_png(screenshot_path)
+
             next_step = self.navigator.decide_next_action(
                 goal=goal,
                 interactive_elements=interactive_elements,
                 current_url=current_url,
                 previous_feedback=feedback,
+                screenshot_b64=screenshot_b64,
             )
 
             if next_step.get("action") == "done" or not (url or live_mode):
                 trace.append({
                     "step": step_idx + 1,
                     "before_sig": before_sig,
+                    "screenshot": screenshot_path,
                     "state_changed": False,
                     "action": next_step,
                 })
@@ -75,16 +82,19 @@ class BrowserAgent(BaseAgent):
                     trace.append({
                         "step": step_idx + 1,
                         "before_sig": before_sig,
+                        "screenshot": live_res.get("screenshot"),
                         "state_changed": changed,
                         "action": next_step,
                     })
                     interactive_elements = next_elements
                     current_url = live_res.get("url", current_url)
+                    screenshot_path = live_res.get("screenshot")
                     continue
 
             trace.append({
                 "step": step_idx + 1,
                 "before_sig": before_sig,
+                "screenshot": screenshot_path,
                 "state_changed": False,
                 "action": next_step,
             })

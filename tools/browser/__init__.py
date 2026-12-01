@@ -1,7 +1,9 @@
+import os
+import time
 from typing import Any, Dict, List, Optional
 
 class UniversalBrowserPrimitive:
-    """General-purpose web perception and interaction via persistent ARIA accessibility snapshots."""
+    """General-purpose web perception and interaction via persistent ARIA + visual snapshots."""
 
     INTERACTIVE_ROLES = {
         "button", "link", "textbox", "searchbox", "combobox",
@@ -57,8 +59,9 @@ class UniversalBrowserPrimitive:
         name: Optional[str] = None,
         action: str = "inspect",
         text: Optional[str] = None,
+        capture_screenshot: bool = True,
     ) -> Dict[str, Any]:
-        """Executes generic ARIA actions on a persistent live Playwright page."""
+        """Executes generic ARIA actions and captures live viewport screenshots on a persistent page."""
         try:
             page = await self._ensure_page()
             if url:
@@ -69,11 +72,18 @@ class UniversalBrowserPrimitive:
             elif role and name and action == "fill" and text is not None:
                 await page.get_by_role(role, name=name).first.fill(text, timeout=8000)
 
+            screenshot_path = None
+            if capture_screenshot:
+                os.makedirs("workspace/captures", exist_ok=True)
+                screenshot_path = os.path.join("workspace/captures", f"web_{int(time.time() * 1000)}.png")
+                await page.screenshot(path=screenshot_path)
+
             snapshot = await page.accessibility.snapshot() or {}
             interactive = self.parse_interactive_nodes(snapshot)
             return {
                 "status": "success",
                 "url": page.url,
+                "screenshot": screenshot_path,
                 "interactive_elements": interactive,
             }
         except Exception as exc:
