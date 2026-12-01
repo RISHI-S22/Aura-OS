@@ -63,6 +63,16 @@ export default function HomePage() {
     }
   };
 
+  const inspectEndpoint = async (label: string, path: string, method: "GET" | "POST" = "GET") => {
+    try {
+      const res = await fetch(`http://127.0.0.1:8000${path}`, { method });
+      const data = await res.json();
+      setEvents([{ event: label, ...data }]);
+    } catch {
+      setEvents([{ event: "api_error", detail: `Failed to reach ${path}` }]);
+    }
+  };
+
   const startVoiceStream = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -140,7 +150,7 @@ export default function HomePage() {
       <p className="text-neutral-400 mb-3">Autonomous Universal Reasoning Assistant — Live Execution Cockpit</p>
 
       {modelInfo && (
-        <div className="mb-6 flex flex-wrap items-center justify-center gap-2 text-xs text-neutral-400">
+        <div className="mb-4 flex flex-wrap items-center justify-center gap-2 text-xs text-neutral-400">
           <span className="rounded border border-neutral-800 bg-neutral-900 px-2.5 py-1">
             Primary: <strong className="text-cyan-400">{modelInfo.model_chain[0]}</strong>
           </span>
@@ -149,6 +159,30 @@ export default function HomePage() {
           </span>
         </div>
       )}
+
+      <div className="mb-6 flex flex-wrap items-center justify-center gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => inspectEndpoint("learned_procedures", "/api/v1/memory/procedures")}
+          className="rounded border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-neutral-300 hover:border-cyan-500"
+        >
+          Learned Skills
+        </button>
+        <button
+          type="button"
+          onClick={() => inspectEndpoint("episodic_history", "/api/v1/history")}
+          className="rounded border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-neutral-300 hover:border-cyan-500"
+        >
+          Session History
+        </button>
+        <button
+          type="button"
+          onClick={() => inspectEndpoint("browser_reset", "/api/v1/browser/close", "POST")}
+          className="rounded border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-neutral-300 hover:border-rose-500"
+        >
+          Close Browser
+        </button>
+      </div>
 
       <form onSubmit={handleDispatch} className="w-full max-w-2xl space-y-3 mb-6">
         <div className="flex gap-2">
