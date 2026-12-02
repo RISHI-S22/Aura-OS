@@ -10,9 +10,9 @@ from tools.vision.som_annotator import SetOfMarksAnnotator
 from tools.vision.som_grounding import SetOfMarksGrounder
 
 class DesktopAgent(BaseAgent):
-    """Autonomous desktop agent operating arbitrary Windows apps via multimodal UIA + OCR + SoM."""
+    """Autonomous desktop agent operating arbitrary Windows apps via multi-step multimodal UIA + OCR + SoM."""
 
-    def __init__(self, max_steps: int = 5):
+    def __init__(self, max_steps: int = 6):
         super().__init__(name="desktop_agent", description="General-purpose Windows OS application controller")
         self.analyzer = ScreenAnalyzer()
         self.action_planner = DesktopActionPlanner()
@@ -28,6 +28,7 @@ class DesktopAgent(BaseAgent):
         history: List[Dict[str, Any]] = []
         actionable: List[Dict[str, Any]] = []
         feedback: Optional[str] = None
+        consecutive_no_change = 0
 
         for step_idx in range(self.max_steps):
             screenshot_path = task.get("screenshot_path", "")
@@ -73,12 +74,25 @@ class DesktopAgent(BaseAgent):
                 })
                 break
 
-            time.sleep(0.4)
+            settle_delay = 1.2 if decision.get("action") == "launch_app" else 0.45
+            time.sleep(settle_delay)
+
             next_controls = UniversalDesktopPrimitive.capture_active_window_controls()
             next_actionable = self.analyzer.analyze(next_controls)["actionable_controls"]
-            changed = ScreenDeltaVerifier.has_state_changed(actionable, next_actionable)
+            changed = ScreenDeltaVerifier.has_state_changed(actionable, next_actionable) or (
+                decision.get("action") == "launch_app" and bool(act_result.get("executed"))
+            )
 
-            feedback = None if changed else f"Action '{decision.get('action')}' on '{decision.get('target_name')}' caused no UI state delta; try an alternate control or mark_id."
+            if changed:
+                consecutive_no_change = 0
+                feedback = None
+            else:
+                consecutive_no_change += 1
+                feedback = (
+                    f"Action '{decision.get('action')}' on '{decision.get('target_name')}' caused no UI delta "
+                    f"(attempt {consecutive_no_change}); choose a different control, mark_id, or hotkey."
+                )
+
             history.append({
                 "step": step_idx + 1,
                 "before_sig": before_sig,
@@ -87,6 +101,10 @@ class DesktopAgent(BaseAgent):
                 "decision": decision,
                 "actuation": act_result,
             })
+
+            if consecutive_no_change >= 2:
+                break
+
             raw_controls = next_controls
 
         return {
