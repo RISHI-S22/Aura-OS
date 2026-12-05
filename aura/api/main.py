@@ -7,6 +7,7 @@ import agents  # noqa: F401
 from agents.base.agent_registry import agent_registry
 from aura.integrations.mcp import mcp_registry
 from aura.security.approval import ApprovalGate
+from aura.security.kill_switch import EmergencyStop
 from aura.voice.conversation import VoiceConversationEngine
 from aura.voice.vad import VoiceActivityDetector
 from core.model_router.router import model_router
@@ -282,3 +283,13 @@ async def close_browser_session():
     await UniversalBrowserPrimitive.close_session()
     return {"status": "closed"}
 
+
+@app.post("/api/v1/emergency-stop")
+def trigger_emergency_stop():
+    EmergencyStop.trigger()
+    return {"status": "halted", "emergency_stop": True}
+
+@app.post("/api/v1/emergency-reset")
+def reset_emergency_stop():
+    EmergencyStop.reset()
+    return {"status": "ready", "emergency_stop": False}
