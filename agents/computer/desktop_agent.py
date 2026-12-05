@@ -1,3 +1,4 @@
+from aura.security.kill_switch import EmergencyStop
 import time
 from typing import Any, Dict, List, Optional
 from agents.base.base_agent import BaseAgent
@@ -31,6 +32,9 @@ class DesktopAgent(BaseAgent):
         consecutive_no_change = 0
 
         for step_idx in range(self.max_steps):
+            if EmergencyStop.is_halted():
+                history.append({"step": step_idx + 1, "halted_by_emergency_stop": True})
+                break
             screenshot_path = task.get("screenshot_path", "")
             if live_mode and not screenshot_path:
                 screenshot_path = LiveScreenCapture.capture_foreground_or_screen() or ""

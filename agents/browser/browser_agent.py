@@ -1,3 +1,4 @@
+from aura.security.kill_switch import EmergencyStop
 import re
 from typing import Any, Dict, List, Optional
 from agents.base.base_agent import BaseAgent
@@ -42,6 +43,9 @@ class BrowserAgent(BaseAgent):
                 screenshot_path = init_res.get("screenshot")
 
         for step_idx in range(self.max_steps):
+            if EmergencyStop.is_halted():
+                trace.append({"step": step_idx + 1, "halted_by_emergency_stop": True})
+                break
             before_sig = ScreenDeltaVerifier.compute_state_signature(interactive_elements)
             screenshot_b64 = SetOfMarksAnnotator.encode_base64_png(screenshot_path)
 
