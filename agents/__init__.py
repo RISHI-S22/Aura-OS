@@ -12,3 +12,4 @@ agent_registry.register(BrowserAgent())
 agent_registry.register(DesktopAgent())
 agent_registry.register(EmailAgent())
 agent_registry.register(DocumentAgent())
+from agents.coding.coder_agent import CoderAgent
