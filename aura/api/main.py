@@ -1,3 +1,5 @@
+import base64
+import os
 from contextlib import asynccontextmanager
 import uuid
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -293,3 +295,16 @@ def trigger_emergency_stop():
 def reset_emergency_stop():
     EmergencyStop.reset()
     return {"status": "ready", "emergency_stop": False}
+
+@app.get("/api/v1/vision/latest")
+def get_latest_vision_frame():
+    cap_dir = "workspace/captures"
+    if not os.path.isdir(cap_dir):
+        return {"available": False}
+    pngs = [os.path.join(cap_dir, f) for f in os.listdir(cap_dir) if f.lower().endswith(".png")]
+    if not pngs:
+        return {"available": False}
+    latest = max(pngs, key=os.path.getmtime)
+    with open(latest, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("ascii")
+    return {"available": True, "path": latest, "image_b64": b64}
