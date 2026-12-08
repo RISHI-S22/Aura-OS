@@ -1,9 +1,10 @@
 import os
 import time
 from typing import Any, Dict, List, Optional
+from tools.vision.som_annotator import SetOfMarksAnnotator
 
 class UniversalBrowserPrimitive:
-    """General-purpose web perception and interaction via persistent ARIA + visual snapshots."""
+    """General-purpose web perception and interaction via persistent ARIA + Set-of-Marks snapshots."""
 
     INTERACTIVE_ROLES = {
         "button", "link", "textbox", "searchbox", "combobox",
@@ -61,7 +62,7 @@ class UniversalBrowserPrimitive:
         text: Optional[str] = None,
         capture_screenshot: bool = True,
     ) -> Dict[str, Any]:
-        """Executes generic ARIA actions and captures live viewport screenshots on a persistent page."""
+        """Executes generic ARIA actions and captures Set-of-Marks annotated viewport screenshots."""
         try:
             page = await self._ensure_page()
             if url:
@@ -72,14 +73,27 @@ class UniversalBrowserPrimitive:
             elif role and name and action == "fill" and text is not None:
                 await page.get_by_role(role, name=name).first.fill(text, timeout=8000)
 
+            snapshot = await page.accessibility.snapshot() or {}
+            interactive = self.parse_interactive_nodes(snapshot)
+
             screenshot_path = None
             if capture_screenshot:
                 os.makedirs("workspace/captures", exist_ok=True)
-                screenshot_path = os.path.join("workspace/captures", f"web_{int(time.time() * 1000)}.png")
-                await page.screenshot(path=screenshot_path)
+                raw_path = os.path.join("workspace/captures", f"web_{int(time.time() * 1000)}.png")
+                await page.screenshot(path=raw_path)
+                marks = []
+                for idx, el in enumerate(interactive[:20], start=1):
+                    try:
+                        box = await page.get_by_role(el["role"], name=el["name"]).first.bounding_box(timeout=500)
+                        if box:
+                            marks.append({
+                                "mark_id": idx,
+                                "bbox": [box["x"], box["y"], box["width"], box["height"]],
+                            })
+                    except Exception:
+                        continue
+                screenshot_path = SetOfMarksAnnotator.annotate_image(raw_path, marks) or raw_path
 
-            snapshot = await page.accessibility.snapshot() or {}
-            interactive = self.parse_interactive_nodes(snapshot)
             return {
                 "status": "success",
                 "url": page.url,
