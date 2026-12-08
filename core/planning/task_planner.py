@@ -71,7 +71,7 @@ class CognitivePlanner:
             return ExecutionPlan(intent="email_communication", subtasks=tasks)
 
         if any(w in cmd for w in ("send", "message", "buy", "purchase", "delete")):
-            tasks.append(SubTask(id="task_1", title=command, agent="desktop_agent", requires_approval=True))
+            tasks.append(SubTask(id="task_1", title=command, agent="desktop_agent", "coder_agent", requires_approval=True))
             return ExecutionPlan(intent="gated_action", subtasks=tasks)
 
         if any(w in cmd for w in ("browse", "website", "search web", "url", "http")):

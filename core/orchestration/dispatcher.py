@@ -1,3 +1,4 @@
+from agents.coding.coder_agent import CoderAgent
 from typing import Any, Dict
 from agents.base.agent_registry import agent_registry
 from core.verification.result_validator import validator
