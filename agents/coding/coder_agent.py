@@ -17,7 +17,7 @@ class CoderAgent(BaseAgent):
     )
 
     def __init__(self):
-        super().__init__(name="coder_agent", description="Generates and runs Python code and automation scripts")
+        super().__init__(name="coding_agent", description="Generates and runs Python code and automation scripts")
 
     async def run(self, task: Dict[str, Any]) -> Dict[str, Any]:
         goal = task.get("title", "")
