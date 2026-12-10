@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 from typing import Any, Dict, List, Optional
@@ -60,34 +61,47 @@ class UniversalBrowserPrimitive:
         name: Optional[str] = None,
         action: str = "inspect",
         text: Optional[str] = None,
+        coords: Optional[Dict[str, int]] = None,
         capture_screenshot: bool = True,
     ) -> Dict[str, Any]:
-        """Executes generic ARIA actions and captures Set-of-Marks annotated viewport screenshots."""
+        """Executes generic ARIA, scroll, wait, or coordinate actions on a persistent Playwright page."""
         try:
             page = await self._ensure_page()
             if url:
                 await page.goto(url, wait_until="domcontentloaded", timeout=20000)
 
-            if role and name and action == "click":
+            if action == "scroll":
+                delta_y = -600 if (text or "").lower() == "up" else 600
+                await page.mouse.wheel(0, delta_y)
+                await asyncio.sleep(0.4)
+            elif action == "wait":
+                await asyncio.sleep(1.0)
+            elif action == "click_coords" and coords:
+                await page.mouse.click(coords["x"], coords["y"])
+            elif role and name and action == "click":
                 await page.get_by_role(role, name=name).first.click(timeout=8000)
             elif role and name and action == "fill" and text is not None:
                 await page.get_by_role(role, name=name).first.fill(text, timeout=8000)
+                if text.endswith("\n"):
+                    await page.keyboard.press("Enter")
 
             snapshot = await page.accessibility.snapshot() or {}
             interactive = self.parse_interactive_nodes(snapshot)
 
             screenshot_path = None
+            marks: List[Dict[str, Any]] = []
             if capture_screenshot:
                 os.makedirs("workspace/captures", exist_ok=True)
                 raw_path = os.path.join("workspace/captures", f"web_{int(time.time() * 1000)}.png")
                 await page.screenshot(path=raw_path)
-                marks = []
                 for idx, el in enumerate(interactive[:20], start=1):
                     try:
                         box = await page.get_by_role(el["role"], name=el["name"]).first.bounding_box(timeout=500)
                         if box:
                             marks.append({
                                 "mark_id": idx,
+                                "role": el["role"],
+                                "name": el["name"],
                                 "bbox": [box["x"], box["y"], box["width"], box["height"]],
                             })
                     except Exception:
@@ -98,6 +112,7 @@ class UniversalBrowserPrimitive:
                 "status": "success",
                 "url": page.url,
                 "screenshot": screenshot_path,
+                "marks": marks,
                 "interactive_elements": interactive,
             }
         except Exception as exc:

@@ -3,13 +3,13 @@ from typing import Any, Dict, List, Optional
 from core.model_router.router import model_router
 
 class NavigationAgent:
-    """Selects universal ARIA browser actions dynamically from accessibility trees and page screenshots."""
+    """Selects universal ARIA and visual browser actions dynamically without site-specific selectors."""
 
     SYSTEM_PROMPT = (
         "You are an autonomous web navigation module. Given a goal, current URL, interactive ARIA "
         "elements (role + name), optional page screenshot, and previous_feedback, return valid JSON with keys: "
-        "'action' ('click' | 'fill' | 'done'), 'role', 'name', and optional 'text'. "
-        "If previous_feedback reports no DOM state change, pick a different element or return 'done'."
+        "'action' ('click' | 'fill' | 'scroll' | 'wait' | 'done'), 'role', 'name', and optional 'text'. "
+        "If target controls are off-screen or previous_feedback reports no DOM delta, use 'scroll' or pick another element."
     )
 
     def decide_next_action(
