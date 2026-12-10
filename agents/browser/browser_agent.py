@@ -1,8 +1,8 @@
-from aura.security.kill_switch import EmergencyStop
 import re
 from typing import Any, Dict, List, Optional
 from agents.base.base_agent import BaseAgent
 from agents.browser.navigation_agent import NavigationAgent
+from aura.security.kill_switch import EmergencyStop
 from core.verification.screen_delta import ScreenDeltaVerifier
 from tools.browser import UniversalBrowserPrimitive
 from tools.vision.som_annotator import SetOfMarksAnnotator
@@ -10,7 +10,7 @@ from tools.vision.som_annotator import SetOfMarksAnnotator
 class BrowserAgent(BaseAgent):
     """Autonomous browser agent operating via iterative multimodal ARIA + screenshot perception."""
 
-    def __init__(self, max_steps: int = 5):
+    def __init__(self, max_steps: int = 6):
         super().__init__(name="browser_agent", description="General-purpose web navigation and interaction agent")
         self.browser_primitive = UniversalBrowserPrimitive()
         self.navigator = NavigationAgent()
@@ -46,6 +46,7 @@ class BrowserAgent(BaseAgent):
             if EmergencyStop.is_halted():
                 trace.append({"step": step_idx + 1, "halted_by_emergency_stop": True})
                 break
+
             before_sig = ScreenDeltaVerifier.compute_state_signature(interactive_elements)
             screenshot_b64 = SetOfMarksAnnotator.encode_base64_png(screenshot_path)
 
@@ -57,7 +58,8 @@ class BrowserAgent(BaseAgent):
                 screenshot_b64=screenshot_b64,
             )
 
-            if next_step.get("action") == "done" or not (url or live_mode):
+            act = next_step.get("action", "done")
+            if act == "done" or not (url or live_mode):
                 trace.append({
                     "step": step_idx + 1,
                     "before_sig": before_sig,
@@ -67,12 +69,12 @@ class BrowserAgent(BaseAgent):
                 })
                 break
 
-            if next_step.get("action") in ("click", "fill"):
+            if act in ("click", "fill", "scroll", "wait"):
                 live_res = await self.browser_primitive.execute_browser_action(
                     url=url if step_idx == 0 and not current_url else None,
                     role=next_step.get("role"),
                     name=next_step.get("name"),
-                    action=next_step["action"],
+                    action=act,
                     text=next_step.get("text"),
                 )
                 if live_res.get("status") == "success":
@@ -81,7 +83,7 @@ class BrowserAgent(BaseAgent):
                     feedback = (
                         None
                         if changed
-                        else f"ARIA action '{next_step.get('action')}' on '{next_step.get('name')}' caused no DOM delta; pick an alternate element."
+                        else f"ARIA action '{act}' on '{next_step.get('name')}' caused no DOM delta; pick an alternate element or scroll."
                     )
                     trace.append({
                         "step": step_idx + 1,
