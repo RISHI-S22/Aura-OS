@@ -1,94 +1,73 @@
-from typing import Any, Dict
-from langgraph.graph import END, StateGraph
+from typing import Any, Dict, List, TypedDict
 from core.orchestration.dispatcher import dispatcher
-from core.orchestration.state import AgentState
 from core.planning.dependency_graph import DependencyGraph
-from core.planning.replanner import Replanner
 from core.planning.task_planner import planner
 from core.verification.action_checker import ActionChecker
 
-replanner = Replanner()
+class AuraState(TypedDict, total=False):
+    command: str
+    intent: str
+    plan: List[Dict[str, Any]]
+    current_step: int
+    artifacts: Dict[str, Any]
+    approval_needed: bool
+    status: str
+    error: Any
+    replan_count: int
 
-def plan_node(state: AgentState) -> Dict[str, Any]:
-    plan_obj = planner.plan(state["command"])
-    subtasks = [t.model_dump() for t in plan_obj.subtasks]
+async def execute_node(state: AuraState) -> AuraState:
+    plan = [dict(t) for t in state.get("plan", [])]
+    artifacts = dict(state.get("artifacts", {}))
+    start_idx = int(state.get("current_step", 0))
+    replan_count = int(state.get("replan_count", 0))
 
     dag = DependencyGraph()
-    for t in subtasks:
+    for t in plan:
         dag.add_node(t["id"], t.get("dependencies", []))
-    ordered_ids = dag.topological_sort()
-    id_map = {t["id"]: t for t in subtasks}
-    ordered_plan = [id_map[tid] for tid in ordered_ids]
+    id_map = {t["id"]: t for t in plan}
+    ordered = [id_map[tid] for tid in dag.topological_sort()]
 
-    return {
-        "intent": plan_obj.intent,
-        "plan": ordered_plan,
-        "current_step": 0,
-        "status": "planned",
-    }
-
-async def execute_node(state: AgentState) -> Dict[str, Any]:
-    plan = list(state.get("plan", []))
-    step = state.get("current_step", 0)
-    artifacts = dict(state.get("artifacts", {}))
-    retried = set()
-
-    while step < len(plan):
-        task = dict(plan[step])
+    for idx in range(start_idx, len(ordered)):
+        task = ordered[idx]
         if task.get("requires_approval"):
             return {
-                "plan": plan,
-                "current_step": step,
+                **state,
+                "plan": ordered,
+                "current_step": idx,
                 "artifacts": artifacts,
                 "approval_needed": True,
                 "status": "pending_approval",
             }
 
-        task["context"] = {
-            dep_id: artifacts[dep_id]
-            for dep_id in task.get("dependencies", [])
-            if dep_id in artifacts
-        }
+        task["context"] = {d: artifacts[d] for d in task.get("dependencies", []) if d in artifacts}
+        res = await dispatcher.dispatch(task["agent"], task)
+        verified = ActionChecker.verify_step(task, res)
 
-        result = await dispatcher.dispatch(task["agent"], task)
-        verified = ActionChecker.verify_step(task, result)
-
-        if not verified:
-            is_recovery = str(task["id"]).startswith("recover_")
-            if not is_recovery and task["id"] not in retried:
-                retried.add(task["id"])
-                err_msg = result.get("message", "Verification check failed")
-                recovery_plan = replanner.replan_on_failure(task["id"], err_msg, plan[step + 1:])
-                recovery_plan[0]["agent"] = task["agent"]
-                recovery_plan[0]["title"] = f"Retry: {task.get('title', '')}"
-                plan = plan[:step] + recovery_plan
-                continue
-            return {
-                "plan": plan,
-                "current_step": step,
+        if not verified and replan_count < 1:
+            recovery = planner.plan(f"Recover from failure on '{task['title']}': {res.get('reason', 'step failed')}")
+            recovery_tasks = [st.model_dump() for st in recovery.subtasks]
+            return await execute_node({
+                **state,
+                "plan": recovery_tasks,
+                "current_step": 0,
                 "artifacts": artifacts,
-                "status": "failed",
-                "error": result.get("message", "Subtask failed after replanning"),
-            }
+                "approval_needed": False,
+                "replan_count": replan_count + 1,
+            })
 
-        artifacts[task["id"]] = result
-        step += 1
+        artifacts[task["id"]] = res
 
     return {
-        "plan": plan,
-        "current_step": step,
+        **state,
+        "plan": ordered,
+        "current_step": len(ordered),
         "artifacts": artifacts,
         "approval_needed": False,
         "status": "completed",
     }
 
-def build_aura_graph():
-    builder = StateGraph(AgentState)
-    builder.add_node("planner", plan_node)
-    builder.add_node("executor", execute_node)
-    builder.set_entry_point("planner")
-    builder.add_edge("planner", "executor")
-    builder.add_edge("executor", END)
-    return builder.compile()
+class _AuraGraphRunner:
+    async def ainvoke(self, initial_state: AuraState) -> AuraState:
+        return await execute_node(initial_state)
 
-aura_graph = build_aura_graph()
+aura_graph = _AuraGraphRunner()
