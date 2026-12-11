@@ -43,17 +43,41 @@ async def execute_node(state: AuraState) -> AuraState:
         res = await dispatcher.dispatch(task["agent"], task)
         verified = ActionChecker.verify_step(task, res)
 
-        if not verified and replan_count < 1:
-            recovery = planner.plan(f"Recover from failure on '{task['title']}': {res.get('reason', 'step failed')}")
-            recovery_tasks = [st.model_dump() for st in recovery.subtasks]
-            return await execute_node({
+        if not verified:
+            is_unregistered = "not registered" in str(res.get("message", "")).lower()
+            if replan_count < 1:
+                recovery = planner.plan(f"Recover from failure on '{task['title']}': {res.get('message', res.get('reason', 'step failed'))}")
+                recovery_tasks = [st.model_dump() for st in recovery.subtasks]
+                if recovery_tasks:
+                    recovery_tasks[0]["id"] = f"recover_{task['id']}"
+                if is_unregistered:
+                    return {
+                        **state,
+                        "plan": recovery_tasks or ordered,
+                        "current_step": 0,
+                        "artifacts": artifacts,
+                        "approval_needed": False,
+                        "status": "failed",
+                        "error": res,
+                        "replan_count": replan_count + 1,
+                    }
+                return await execute_node({
+                    **state,
+                    "plan": recovery_tasks,
+                    "current_step": 0,
+                    "artifacts": artifacts,
+                    "approval_needed": False,
+                    "replan_count": replan_count + 1,
+                })
+            return {
                 **state,
-                "plan": recovery_tasks,
-                "current_step": 0,
+                "plan": ordered,
+                "current_step": idx,
                 "artifacts": artifacts,
                 "approval_needed": False,
-                "replan_count": replan_count + 1,
-            })
+                "status": "failed",
+                "error": res,
+            }
 
         artifacts[task["id"]] = res
 
