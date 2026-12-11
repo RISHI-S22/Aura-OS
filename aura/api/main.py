@@ -29,7 +29,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="AURA OS API",
     description="Autonomous Universal Reasoning Assistant Central Brain Endpoint",
-    version="0.7.0",
+    version="1.0.0",
     lifespan=lifespan,
 )
 
@@ -54,7 +54,7 @@ class ApprovalRequest(BaseModel):
 @app.get("/health")
 @app.get("/api/v1/health")
 def health_check():
-    return {"status": "online", "system": "AURA-OS", "version": "0.7.0"}
+    return {"status": "online", "system": "AURA-OS", "version": "1.0.0"}
 
 @app.get("/api/v1/models")
 def get_models():
