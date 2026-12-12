@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AURA-OS — Standalone Live Execution Cockpit</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: #111827;
+      --border: #1f2937;
+      --cyan: #06b6d4;
+      --cyan-hover: #22d3ee;
+      --rose: #e11d48;
+      --amber: #f59e0b;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top, #0f172a, var(--bg));
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2.5rem 1rem;
+    }
+    h1 {
+      margin: 0 0 0.25rem;
+      font-size: 2.75rem;
+      letter-spacing: 0.14em;
+      background: linear-gradient(90deg, #22d3ee, #3b82f6);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle { color: var(--muted); margin-bottom: 1.25rem; font-size: 0.95rem; }
+    .container { width: 100%; max-width: 780px; }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      justify-content: center;
+      margin-bottom: 1.25rem;
+    }
+    .pill, button {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      padding: 0.45rem 0.85rem;
+      border-radius: 0.5rem;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.primary {
+      background: var(--cyan);
+      color: #041019;
+      font-weight: 700;
+      border: none;
+      padding: 0.75rem 1.25rem;
+      font-size: 0.95rem;
+    }
+    button.primary:hover { background: var(--cyan-hover); }
+    button.danger { border-color: #9f1239; background: #4c0519; color: #fecdd3; font-weight: 600; }
+    button.recording { background: var(--rose); border-color: var(--rose); color: #fff; font-weight: 700; }
+    .input-row { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+    input[type="text"] {
+      flex: 1;
+      padding: 0.75rem 1rem;
+      border-radius: 0.5rem;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    input[type="text"]:focus { outline: none; border-color: var(--cyan); }
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-bottom: 1.25rem;
+      user-select: none;
+    }
+    .approval-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.85rem 1rem;
+      border-radius: 0.5rem;
+      border: 1px solid rgba(245, 158, 11, 0.5);
+      background: rgba(120, 53, 15, 0.35);
+      margin-bottom: 1rem;
+      font-size: 0.88rem;
+    }
+    .approval-banner button { background: var(--amber); color: #000; font-weight: 700; border: none; }
+    .vision-box {
+      display: none;
+      background: #030712;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 0.75rem;
+      margin-bottom: 1rem;
+    }
+    .vision-box img { width: 100%; border-radius: 0.35rem; margin-top: 0.5rem; }
+    .events { display: flex; flex-direction: column; gap: 0.65rem; }
+    pre {
+      margin: 0;
+      padding: 0.9rem;
+      background: #030712;
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      color: #67e8f9;
+      font-size: 0.78rem;
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <h1>AURA-OS</h1>
+  <div class="subtitle">Standalone Live Execution Cockpit — Multi-Agent OS &amp; Web Control</div>
+
+  <div class="container">
+    <div class="bar" id="statusBar">
+      <span class="pill" id="modelBadge">API: Connecting...</span>
+      <button type="button" onclick="inspectApi('learned_procedures', '/api/v1/memory/procedures')">Learned Skills</button>
+      <button type="button" onclick="inspectApi('episodic_history', '/api/v1/history')">Session History</button>
+      <button type="button" onclick="loadLatestFrame()">Latest Frame</button>
+      <button type="button" onclick="inspectApi('browser_reset', '/api/v1/browser/close', 'POST')">Close Browser</button>
+      <button type="button" class="danger" onclick="inspectApi('emergency_stop', '/api/v1/emergency-stop', 'POST')">Emergency Stop</button>
+    </div>
+
+    <form id="cmdForm">
+      <div class="input-row">
+        <input id="cmdInput" type="text" placeholder="Enter an autonomous command or hold Speak..." required />
+        <button type="button" id="voiceBtn">Hold Speak</button>
+        <button type="submit" class="primary" id="dispatchBtn">Dispatch</button>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="liveToggle" />
+        Enable Live OS / Browser Actuation (uncheck for Safe Dry-Run)
+      </label>
+    </form>
+
+    <div class="approval-banner" id="approvalBanner">
+      <span id="approvalText">Paused at human-in-the-loop approval gate.</span>
+      <button type="button" onclick="approveSession()">Approve &amp; Resume</button>
+    </div>
+
+    <div class="vision-box" id="visionBox">
+      <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:#9ca3af;">
+        <span id="visionPath"></span>
+        <span style="cursor:pointer;color:#fb7185;" onclick="document.getElementById('visionBox').style.display='none'">Close</span>
+      </div>
+      <img id="visionImg" alt="Latest Set-of-Marks Capture" />
+    </div>
+
+    <div class="events" id="eventsFeed"></div>
+  </div>
+
+  <script>
+    const API = "http://127.0.0.1:8000";
+    const WS_BASE = "ws://127.0.0.1:8000";
+    let pendingSessionId = null;
+    let voiceWs = null;
+    let audioCtx = null;
+    let mediaStream = null;
+
+    function pushEvent(obj) {
+      const pre = document.createElement("pre");
+      pre.textContent = JSON.stringify(obj, null, 2);
+      document.getElementById("eventsFeed").appendChild(pre);
+    }
+
+    function clearEvents() {
+      document.getElementById("eventsFeed").innerHTML = "";
+    }
+
+    async function refreshModels() {
+      try {
+        const res = await fetch(`${API}/api/v1/models`);
+        const data = await res.json();
+        document.getElementById("modelBadge").textContent = `Primary: ${data.model_chain[0]}`;
+      } catch {
+        document.getElementById("modelBadge").textContent = "API: Offline (start uvicorn on :8000)";
+      }
+    }
+
+    async function inspectApi(label, path, method = "GET") {
+      clearEvents();
+      try {
+        const res = await fetch(`${API}${path}`, { method });
+        pushEvent({ event: label, ...(await res.json()) });
+      } catch (err) {
+        pushEvent({ event: "connection_error", detail: String(err) });
+      }
+    }
+
+    async function loadLatestFrame() {
+      try {
+        const res = await fetch(`${API}/api/v1/vision/latest`);
+        const data = await res.json();
+        if (data.available) {
+          document.getElementById("visionPath").textContent = data.path;
+          document.getElementById("visionImg").src = `data:image/png;base64,${data.image_b64}`;
+          document.getElementById("visionBox").style.display = "block";
+        } else {
+          clearEvents();
+          pushEvent({ event: "vision_empty", detail: "No captured screenshots in workspace/captures yet." });
+        }
+      } catch (err) {
+        pushEvent({ event: "vision_error", detail: String(err) });
+      }
+    }
+
+    document.getElementById("cmdForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const command = document.getElementById("cmdInput").value.trim();
+      const live_mode = document.getElementById("liveToggle").checked;
+      if (!command) return;
+
+      clearEvents();
+      pendingSessionId = null;
+      document.getElementById("approvalBanner").style.display = "none";
+      const btn = document.getElementById("dispatchBtn");
+      btn.disabled = true;
+      btn.textContent = "Streaming...";
+
+      try {
+        const ws = new WebSocket(`${WS_BASE}/ws/commands`);
+        ws.onopen = () => ws.send(JSON.stringify({ command, live_mode }));
+        ws.onmessage = (msg) => {
+          const parsed = JSON.parse(msg.data);
+          pushEvent(parsed);
+          if (parsed.event === "pending_approval") {
+            pendingSessionId = parsed.session_id;
+            document.getElementById("approvalText").textContent = `Session ${pendingSessionId} paused at approval gate.`;
+            document.getElementById("approvalBanner").style.display = "flex";
+          }
+          if (["completed", "pending_approval", "error"].includes(parsed.event)) {
+            btn.disabled = false;
+            btn.textContent = "Dispatch";
+            ws.close();
+          }
+        };
+        ws.onerror = async () => {
+          const res = await fetch(`${API}/api/v1/commands`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ command, live_mode })
+          });
+          const data = await res.json();
+          pushEvent(data);
+          btn.disabled = false;
+          btn.textContent = "Dispatch";
+        };
+      } catch {
+        btn.disabled = false;
+        btn.textContent = "Dispatch";
+      }
+    });
+
+    async function approveSession() {
+      if (!pendingSessionId) return;
+      const res = await fetch(`${API}/api/v1/sessions/${pendingSessionId}/resume`, { method: "POST" });
+      pushEvent({ event: "resumed_completed", ...(await res.json()) });
+      pendingSessionId = null;
+      document.getElementById("approvalBanner").style.display = "none";
+    }
+
+    const voiceBtn = document.getElementById("voiceBtn");
+    voiceBtn.addEventListener("mousedown", async () => {
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        voiceWs = new WebSocket(`${WS_BASE}/ws/voice`);
+        audioCtx = new AudioContext({ sampleRate: 16000 });
+        const source = audioCtx.createMediaStreamSource(mediaStream);
+        const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+
+        voiceWs.onmessage = (msg) => {
+          const parsed = JSON.parse(msg.data);
+          if (parsed.event !== "vad_speech") {
+            pushEvent(parsed);
+            if (parsed.transcript) document.getElementById("cmdInput").value = parsed.transcript;
+            voiceWs.close();
+          }
+        };
+
+        processor.onaudioprocess = (ev) => {
+          if (!voiceWs || voiceWs.readyState !== WebSocket.OPEN) return;
+          const f32 = ev.inputBuffer.getChannelData(0);
+          const i16 = new Int16Array(f32.length);
+          for (let i = 0; i < f32.length; i++) {
+            const s = Math.max(-1, Math.min(1, f32[i]));
+            i16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+          }
+          voiceWs.send(i16.buffer);
+        };
+
+        source.connect(processor);
+        processor.connect(audioCtx.destination);
+        voiceBtn.classList.add("recording");
+        voiceBtn.textContent = "Listening...";
+      } catch {
+        pushEvent({ event: "mic_error", detail: "Microphone access unavailable or denied." });
+      }
+    });
+
+    voiceBtn.addEventListener("mouseup", () => {
+      voiceBtn.classList.remove("recording");
+      voiceBtn.textContent = "Hold Speak";
+      if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
+      if (audioCtx) audioCtx.close();
+      if (voiceWs && voiceWs.readyState === WebSocket.OPEN) voiceWs.send("FLUSH");
+    });
+
+    refreshModels();
+  </script>
+</body>
+</html>
