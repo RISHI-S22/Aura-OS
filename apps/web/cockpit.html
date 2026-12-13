@@ -3,46 +3,48 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AURA-OS — Standalone Live Execution Cockpit</title>
+  <title>AURA-OS — Live Multi-Agent Execution Cockpit</title>
   <style>
     :root {
-      --bg: #090d16;
-      --panel: #111827;
-      --border: #1f2937;
+      --bg: #070b14;
+      --panel: #0f172a;
+      --panel-alt: #111827;
+      --border: #1e293b;
       --cyan: #06b6d4;
       --cyan-hover: #22d3ee;
+      --green: #10b981;
       --rose: #e11d48;
       --amber: #f59e0b;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
     body {
       margin: 0;
       min-height: 100vh;
-      background: radial-gradient(circle at top, #0f172a, var(--bg));
+      background: radial-gradient(circle at top, #0f1e38, var(--bg));
       color: var(--text);
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 2.5rem 1rem;
+      padding: 2rem 1rem 3rem;
     }
     h1 {
-      margin: 0 0 0.25rem;
-      font-size: 2.75rem;
-      letter-spacing: 0.14em;
-      background: linear-gradient(90deg, #22d3ee, #3b82f6);
+      margin: 0 0 0.2rem;
+      font-size: 2.5rem;
+      letter-spacing: 0.16em;
+      background: linear-gradient(90deg, #22d3ee, #60a5fa);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
     }
-    .subtitle { color: var(--muted); margin-bottom: 1.25rem; font-size: 0.95rem; }
-    .container { width: 100%; max-width: 780px; }
-    .bar {
+    .subtitle { color: var(--muted); margin-bottom: 1.25rem; font-size: 0.9rem; }
+    .container { width: 100%; max-width: 860px; }
+    .bar, .chips {
       display: flex;
       flex-wrap: wrap;
       gap: 0.5rem;
       justify-content: center;
-      margin-bottom: 1.25rem;
+      margin-bottom: 1rem;
     }
     .pill, button {
       border: 1px solid var(--border);
@@ -50,22 +52,30 @@
       color: var(--text);
       padding: 0.45rem 0.85rem;
       border-radius: 0.5rem;
-      font-size: 0.82rem;
+      font-size: 0.8rem;
       cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
     }
     button:hover { border-color: var(--cyan); }
+    .chip {
+      font-size: 0.76rem;
+      color: #cbd5e1;
+      background: rgba(15, 23, 42, 0.75);
+      padding: 0.35rem 0.7rem;
+      border-radius: 999px;
+    }
     button.primary {
       background: var(--cyan);
       color: #041019;
       font-weight: 700;
       border: none;
       padding: 0.75rem 1.25rem;
-      font-size: 0.95rem;
+      font-size: 0.92rem;
     }
     button.primary:hover { background: var(--cyan-hover); }
     button.danger { border-color: #9f1239; background: #4c0519; color: #fecdd3; font-weight: 600; }
     button.recording { background: var(--rose); border-color: var(--rose); color: #fff; font-weight: 700; }
-    .input-row { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .input-row { display: flex; gap: 0.5rem; margin-bottom: 0.65rem; }
     input[type="text"] {
       flex: 1;
       padding: 0.75rem 1rem;
@@ -76,15 +86,49 @@
       font-size: 0.95rem;
     }
     input[type="text"]:focus { outline: none; border-color: var(--cyan); }
-    .toggle {
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 1.15rem;
+    }
+    .controls-row label { display: flex; align-items: center; gap: 0.45rem; cursor: pointer; user-select: none; }
+    .dag-panel {
+      display: none;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 0.6rem;
+      padding: 0.85rem 1rem;
+      margin-bottom: 1rem;
+    }
+    .dag-title { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 0.6rem; }
+    .dag-steps { display: flex; flex-direction: column; gap: 0.45rem; }
+    .dag-step {
       display: flex;
       align-items: center;
-      gap: 0.5rem;
-      font-size: 0.82rem;
-      color: var(--muted);
-      margin-bottom: 1.25rem;
-      user-select: none;
+      justify-content: space-between;
+      background: #060a12;
+      border: 1px solid var(--border);
+      border-radius: 0.45rem;
+      padding: 0.55rem 0.75rem;
+      font-size: 0.84rem;
     }
+    .badge {
+      font-size: 0.72rem;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .badge.queued { background: #1e293b; color: #94a3b8; }
+    .badge.running { background: rgba(6, 182, 212, 0.2); color: #22d3ee; }
+    .badge.done { background: rgba(16, 185, 129, 0.2); color: #34d399; }
+    .badge.approval { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+    .badge.failed { background: rgba(225, 29, 72, 0.2); color: #fb7185; }
     .approval-banner {
       display: none;
       align-items: center;
@@ -106,10 +150,10 @@
       margin-bottom: 1rem;
     }
     .vision-box img { width: 100%; border-radius: 0.35rem; margin-top: 0.5rem; }
-    .events { display: flex; flex-direction: column; gap: 0.65rem; }
+    .events { display: flex; flex-direction: column; gap: 0.6rem; }
     pre {
       margin: 0;
-      padding: 0.9rem;
+      padding: 0.85rem;
       background: #030712;
       border: 1px solid var(--border);
       border-radius: 0.5rem;
@@ -121,29 +165,48 @@
 </head>
 <body>
   <h1>AURA-OS</h1>
-  <div class="subtitle">Standalone Live Execution Cockpit — Multi-Agent OS &amp; Web Control</div>
+  <div class="subtitle">Multi-Agent DAG Orchestration, Vision Grounding &amp; Duplex Voice Cockpit</div>
 
   <div class="container">
-    <div class="bar" id="statusBar">
+    <div class="bar">
       <span class="pill" id="modelBadge">API: Connecting...</span>
+      <button type="button" onclick="inspectApi('capabilities', '/api/v1/capabilities')">Agents</button>
       <button type="button" onclick="inspectApi('learned_procedures', '/api/v1/memory/procedures')">Learned Skills</button>
-      <button type="button" onclick="inspectApi('episodic_history', '/api/v1/history')">Session History</button>
+      <button type="button" onclick="inspectApi('episodic_history', '/api/v1/history')">History</button>
       <button type="button" onclick="loadLatestFrame()">Latest Frame</button>
       <button type="button" onclick="inspectApi('browser_reset', '/api/v1/browser/close', 'POST')">Close Browser</button>
-      <button type="button" class="danger" onclick="inspectApi('emergency_stop', '/api/v1/emergency-stop', 'POST')">Emergency Stop</button>
+      <button type="button" class="danger" onclick="triggerEmergencyStop()">Emergency Stop (Esc)</button>
+    </div>
+
+    <div class="chips">
+      <button type="button" class="chip" onclick="usePreset('Open Notepad and inspect active UI controls')">Desktop UIA</button>
+      <button type="button" class="chip" onclick="usePreset('Navigate to https://example.com and inspect interactive ARIA elements')">Web ARIA + SoM</button>
+      <button type="button" class="chip" onclick="usePreset('Write and execute a Python script that generates the first 15 prime numbers')">Autonomous Coder</button>
+      <button type="button" class="chip" onclick="usePreset('Research top 3 local LLM runtimes and draft a summary note')">Multi-Agent DAG</button>
     </div>
 
     <form id="cmdForm">
       <div class="input-row">
-        <input id="cmdInput" type="text" placeholder="Enter an autonomous command or hold Speak..." required />
+        <input id="cmdInput" type="text" placeholder="Enter an autonomous command (Ctrl+Enter) or hold Speak..." required />
         <button type="button" id="voiceBtn">Hold Speak</button>
         <button type="submit" class="primary" id="dispatchBtn">Dispatch</button>
       </div>
-      <label class="toggle">
-        <input type="checkbox" id="liveToggle" />
-        Enable Live OS / Browser Actuation (uncheck for Safe Dry-Run)
-      </label>
+      <div class="controls-row">
+        <label>
+          <input type="checkbox" id="liveToggle" />
+          Live OS / Browser Actuation (uncheck for Safe Dry-Run)
+        </label>
+        <label>
+          <input type="checkbox" id="autoFrameToggle" />
+          Auto-refresh Latest Set-of-Marks Frame (3s)
+        </label>
+      </div>
     </form>
+
+    <div class="dag-panel" id="dagPanel">
+      <div class="dag-title" id="dagHeader">Execution DAG</div>
+      <div class="dag-steps" id="dagSteps"></div>
+    </div>
 
     <div class="approval-banner" id="approvalBanner">
       <span id="approvalText">Paused at human-in-the-loop approval gate.</span>
@@ -151,7 +214,7 @@
     </div>
 
     <div class="vision-box" id="visionBox">
-      <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:#9ca3af;">
+      <div style="display:flex;justify-content:space-between;font-size:0.78rem;color:#94a3b8;">
         <span id="visionPath"></span>
         <span style="cursor:pointer;color:#fb7185;" onclick="document.getElementById('visionBox').style.display='none'">Close</span>
       </div>
@@ -168,6 +231,14 @@
     let voiceWs = null;
     let audioCtx = null;
     let mediaStream = null;
+    let frameTimer = null;
+    const stepStatuses = {};
+
+    function usePreset(text) {
+      const input = document.getElementById("cmdInput");
+      input.value = text;
+      input.focus();
+    }
 
     function pushEvent(obj) {
       const pre = document.createElement("pre");
@@ -175,8 +246,32 @@
       document.getElementById("eventsFeed").appendChild(pre);
     }
 
-    function clearEvents() {
+    function clearFeed() {
       document.getElementById("eventsFeed").innerHTML = "";
+      document.getElementById("dagPanel").style.display = "none";
+      document.getElementById("dagSteps").innerHTML = "";
+      Object.keys(stepStatuses).forEach((k) => delete stepStatuses[k]);
+    }
+
+    function renderDag(plan, intent = "") {
+      if (!Array.isArray(plan) || !plan.length) return;
+      document.getElementById("dagPanel").style.display = "block";
+      document.getElementById("dagHeader").textContent = intent ? `Execution DAG — Intent: ${intent}` : "Execution DAG";
+      const container = document.getElementById("dagSteps");
+      container.innerHTML = "";
+      plan.forEach((t) => {
+        const st = stepStatuses[t.id] || (t.requires_approval ? "approval" : "queued");
+        const row = document.createElement("div");
+        row.className = "dag-step";
+        row.innerHTML = `
+          <div>
+            <strong>${t.id}</strong> · <span>${t.title}</span>
+            <span style="color:#64748b;font-size:0.76rem;">(${t.agent})</span>
+          </div>
+          <span class="badge ${st}">${st}</span>
+        `;
+        container.appendChild(row);
+      });
     }
 
     async function refreshModels() {
@@ -190,7 +285,7 @@
     }
 
     async function inspectApi(label, path, method = "GET") {
-      clearEvents();
+      clearFeed();
       try {
         const res = await fetch(`${API}${path}`, { method });
         pushEvent({ event: label, ...(await res.json()) });
@@ -199,7 +294,11 @@
       }
     }
 
-    async function loadLatestFrame() {
+    async function triggerEmergencyStop() {
+      await inspectApi("emergency_stop", "/api/v1/emergency-stop", "POST");
+    }
+
+    async function loadLatestFrame(silent = false) {
       try {
         const res = await fetch(`${API}/api/v1/vision/latest`);
         const data = await res.json();
@@ -207,14 +306,31 @@
           document.getElementById("visionPath").textContent = data.path;
           document.getElementById("visionImg").src = `data:image/png;base64,${data.image_b64}`;
           document.getElementById("visionBox").style.display = "block";
-        } else {
-          clearEvents();
+        } else if (!silent) {
+          clearFeed();
           pushEvent({ event: "vision_empty", detail: "No captured screenshots in workspace/captures yet." });
         }
       } catch (err) {
-        pushEvent({ event: "vision_error", detail: String(err) });
+        if (!silent) pushEvent({ event: "vision_error", detail: String(err) });
       }
     }
+
+    document.getElementById("autoFrameToggle").addEventListener("change", (e) => {
+      if (e.target.checked) {
+        loadLatestFrame(true);
+        frameTimer = setInterval(() => loadLatestFrame(true), 3000);
+      } else if (frameTimer) {
+        clearInterval(frameTimer);
+        frameTimer = null;
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") triggerEmergencyStop();
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        document.getElementById("cmdForm").requestSubmit();
+      }
+    });
 
     document.getElementById("cmdForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -222,12 +338,13 @@
       const live_mode = document.getElementById("liveToggle").checked;
       if (!command) return;
 
-      clearEvents();
+      clearFeed();
       pendingSessionId = null;
       document.getElementById("approvalBanner").style.display = "none";
       const btn = document.getElementById("dispatchBtn");
       btn.disabled = true;
       btn.textContent = "Streaming...";
+      let currentPlan = [];
 
       try {
         const ws = new WebSocket(`${WS_BASE}/ws/commands`);
@@ -235,14 +352,26 @@
         ws.onmessage = (msg) => {
           const parsed = JSON.parse(msg.data);
           pushEvent(parsed);
-          if (parsed.event === "pending_approval") {
+
+          if (parsed.event === "planned" && parsed.plan) {
+            currentPlan = parsed.plan;
+            renderDag(currentPlan, parsed.intent);
+          } else if (parsed.event === "step_started" && parsed.task_id) {
+            stepStatuses[parsed.task_id] = "running";
+            renderDag(currentPlan);
+          } else if (parsed.event === "step_verified" && parsed.task_id) {
+            stepStatuses[parsed.task_id] = "done";
+            renderDag(currentPlan);
+          } else if (parsed.event === "pending_approval") {
             pendingSessionId = parsed.session_id;
             document.getElementById("approvalText").textContent = `Session ${pendingSessionId} paused at approval gate.`;
             document.getElementById("approvalBanner").style.display = "flex";
           }
+
           if (["completed", "pending_approval", "error"].includes(parsed.event)) {
             btn.disabled = false;
             btn.textContent = "Dispatch";
+            if (live_mode) loadLatestFrame(true);
             ws.close();
           }
         };
@@ -254,6 +383,7 @@
           });
           const data = await res.json();
           pushEvent(data);
+          if (data.plan) renderDag(data.plan, data.intent);
           btn.disabled = false;
           btn.textContent = "Dispatch";
         };
@@ -266,7 +396,12 @@
     async function approveSession() {
       if (!pendingSessionId) return;
       const res = await fetch(`${API}/api/v1/sessions/${pendingSessionId}/resume`, { method: "POST" });
-      pushEvent({ event: "resumed_completed", ...(await res.json()) });
+      const data = await res.json();
+      pushEvent({ event: "resumed_completed", ...data });
+      if (data.plan) {
+        data.plan.forEach((t) => { stepStatuses[t.id] = "done"; });
+        renderDag(data.plan, data.intent);
+      }
       pendingSessionId = null;
       document.getElementById("approvalBanner").style.display = "none";
     }
