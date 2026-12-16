@@ -1,7 +1,7 @@
 import ctypes
 import ctypes.wintypes
 import json
-import os
+import re
 import subprocess
 import sys
 import threading
@@ -16,13 +16,76 @@ VK_SPACE = 0x20
 WM_HOTKEY = 0x0312
 
 
-def api_request(path: str, payload: dict | None = None, method: str | None = None, timeout: int = 60) -> dict:
+def api_request(path: str, payload: dict | None = None, method: str | None = None, timeout: int = 90) -> dict:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"} if payload is not None else {}
     req_method = method or ("POST" if payload is not None else "GET")
     req = urllib.request.Request(f"{API_BASE}{path}", data=data, headers=headers, method=req_method)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+class WindowsVoiceEngine:
+    """Zero-dependency Windows SAPI5 Text-to-Speech and Speech-to-Text helper."""
+
+    def __init__(self):
+        self._speech_proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+
+    def stop_speaking(self):
+        with self._lock:
+            if self._speech_proc and self._speech_proc.poll() is None:
+                try:
+                    self._speech_proc.terminate()
+                except Exception:
+                    pass
+                self._speech_proc = None
+
+    def speak(self, text: str):
+        clean = re.sub(r"\s+", " ", (text or "")).strip()
+        if not clean:
+            return
+        clean = clean[:320]
+        self.stop_speaking()
+
+        def _run():
+            ps_script = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                "$s.Rate = 1; "
+                "$s.Speak($env:AURA_SAY)"
+            )
+            env = dict(**__import__("os").environ, AURA_SAY=clean)
+            with self._lock:
+                self._speech_proc = subprocess.Popen(
+                    ["powershell", "-NoProfile", "-Command", ps_script],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=0x08000000,  # CREATE_NO_WINDOW
+                )
+            self._speech_proc.wait()
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def listen_once(self, timeout_sec: int = 6) -> str:
+        ps_script = f"""
+        Add-Type -AssemblyName System.Speech
+        $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine
+        $rec.SetInputToDefaultAudioDevice()
+        $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
+        $res = $rec.Recognize([TimeSpan]::FromSeconds({timeout_sec}))
+        if ($res) {{ Write-Output $res.Text }}
+        $rec.Dispose()
+        """
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec + 4,
+            creationflags=0x08000000,
+        )
+        return (proc.stdout or "").strip()
 
 
 class AuraDesktopHUD:
@@ -34,18 +97,20 @@ class AuraDesktopHUD:
         self.root.attributes("-alpha", 0.94)
         self.root.configure(bg="#090d16")
 
-        self.width = 680
+        self.width = 740
         self.collapsed_h = 62
-        self.expanded_h = 240
+        self.expanded_h = 250
         screen_w = self.root.winfo_screenwidth()
         screen_h = self.root.winfo_screenheight()
         self.pos_x = (screen_w - self.width) // 2
-        self.pos_y = screen_h - 300
+        self.pos_y = screen_h - 310
         self.root.geometry(f"{self.width}x{self.collapsed_h}+{self.pos_x}+{self.pos_y}")
 
         self.visible = True
         self.pending_session_id = None
         self.live_var = tk.BooleanVar(value=True)
+        self.voice_var = tk.BooleanVar(value=True)
+        self.voice = WindowsVoiceEngine()
 
         self._build_ui()
         self._bind_drag()
@@ -70,10 +135,19 @@ class AuraDesktopHUD:
             relief="flat", font=("Segoe UI", 11)
         )
         self.entry.pack(side="left", fill="x", expand=True, ipady=6, padx=(0, 8))
-        self.entry.insert(0, "Ask AURA to control apps, web, or code... (Alt+Space to hide)")
+        self.entry.insert(0, "Ask AURA or click Speak... (Alt+Space to toggle)")
         self.entry.bind("<FocusIn>", self._clear_placeholder)
         self.entry.bind("<Return>", lambda _e: self.dispatch_command())
         self.entry.bind("<Escape>", lambda _e: self.emergency_stop())
+
+        self.voice_chk = tk.Checkbutton(
+            top, text="VOICE", variable=self.voice_var,
+            command=self._on_voice_toggle,
+            fg="#38bdf8", bg="#0f172a", selectcolor="#070b14",
+            activebackground="#0f172a", activeforeground="#38bdf8",
+            font=("Segoe UI", 8, "bold")
+        )
+        self.voice_chk.pack(side="left", padx=(0, 4))
 
         self.live_chk = tk.Checkbutton(
             top, text="LIVE", variable=self.live_var,
@@ -82,6 +156,13 @@ class AuraDesktopHUD:
             font=("Segoe UI", 8, "bold")
         )
         self.live_chk.pack(side="left", padx=(0, 6))
+
+        self.mic_btn = tk.Button(
+            top, text="Speak", command=self.listen_command,
+            bg="#1e293b", fg="#e2e8f0", activebackground="#334155",
+            relief="flat", font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2"
+        )
+        self.mic_btn.pack(side="left", padx=(0, 4))
 
         self.run_btn = tk.Button(
             top, text="Run", command=self.dispatch_command,
@@ -115,8 +196,16 @@ class AuraDesktopHUD:
             font=("Consolas", 9), height=8, wrap="word"
         )
 
+    def _on_voice_toggle(self):
+        if not self.voice_var.get():
+            self.voice.stop_speaking()
+
+    def _say(self, message: str):
+        if self.voice_var.get():
+            self.voice.speak(message)
+
     def _clear_placeholder(self, _event):
-        if self.entry.get().startswith("Ask AURA to control"):
+        if self.entry.get().startswith("Ask AURA or click"):
             self.entry.delete(0, tk.END)
 
     def _bind_drag(self):
@@ -147,11 +236,36 @@ class AuraDesktopHUD:
         self.log_box.delete("1.0", tk.END)
         self.log_box.insert(tk.END, body)
 
+    def _summarize_response(self, res: dict) -> str:
+        if res.get("spoken_reply"):
+            return str(res["spoken_reply"])
+        status = res.get("status", "")
+        intent = str(res.get("intent", "task")).replace("_", " ")
+        if status == "pending_approval":
+            return f"Approval required before executing this {intent} step."
+        if status == "failed":
+            err = res.get("error", {})
+            reason = err.get("message") or err.get("reason") or "an unexpected error occurred"
+            return f"The {intent} failed because {reason}."
+        artifacts = res.get("artifacts") or {}
+        for val in artifacts.values():
+            if isinstance(val, dict):
+                if val.get("summary"):
+                    return str(val["summary"])
+                if val.get("output"):
+                    return f"Completed {intent}. Output: {str(val['output'])[:140]}"
+                if val.get("window_title"):
+                    return f"Completed {intent} on {val['window_title']}."
+                if val.get("url"):
+                    return f"Completed web navigation on {val['url']}."
+        return f"Completed your {intent} request."
+
     def _ensure_backend(self):
         def _boot():
             try:
                 api_request("/api/v1/health", timeout=2)
                 self.root.after(0, lambda: self.badge.config(text="AURA ?", fg="#34d399"))
+                self.root.after(0, lambda: self._say("Aura online."))
             except Exception:
                 self.root.after(0, lambda: self.badge.config(text="BOOTING", fg="#fbbf24"))
                 subprocess.Popen(
@@ -164,6 +278,7 @@ class AuraDesktopHUD:
                     try:
                         api_request("/api/v1/health", timeout=2)
                         self.root.after(0, lambda: self.badge.config(text="AURA ?", fg="#34d399"))
+                        self.root.after(0, lambda: self._say("Aura systems online and ready."))
                         return
                     except Exception:
                         continue
@@ -195,18 +310,43 @@ class AuraDesktopHUD:
             self.entry.focus_force()
             self.visible = True
 
+    def listen_command(self):
+        self.mic_btn.config(state="disabled", text="Listening...", bg="#e11d48", fg="#ffffff")
+        self._set_log("Listening via Windows Microphone...", "Speak your command clearly...")
+
+        def _worker():
+            try:
+                transcript = self.voice.listen_once(timeout_sec=6)
+                if transcript:
+                    def _apply():
+                        self.entry.delete(0, tk.END)
+                        self.entry.insert(0, transcript)
+                        self.dispatch_command()
+                    self.root.after(0, _apply)
+                else:
+                    self.root.after(0, lambda: self._set_log("No speech detected.", "Click Speak and try again."))
+                    self.root.after(0, lambda: self._say("I didn't catch that."))
+            except Exception as exc:
+                self.root.after(0, lambda: self._set_log("Microphone Error", str(exc)))
+            finally:
+                self.root.after(0, lambda: self.mic_btn.config(state="normal", text="Speak", bg="#1e293b", fg="#e2e8f0"))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def dispatch_command(self):
         cmd = self.entry.get().strip()
-        if not cmd or cmd.startswith("Ask AURA to control"):
+        if not cmd or cmd.startswith("Ask AURA or click"):
             return
         live_mode = bool(self.live_var.get())
         self.run_btn.config(state="disabled", text="...")
         self._set_log(f"Executing ({'LIVE' if live_mode else 'DRY-RUN'})...", f"Command: {cmd}")
+        self._say("Working on it.")
 
         def _worker():
             try:
                 res = api_request("/api/v1/commands", {"command": cmd, "live_mode": live_mode}, timeout=90)
                 status = res.get("status", "unknown")
+                spoken = self._summarize_response(res)
                 if status == "pending_approval":
                     self.pending_session_id = res.get("session_id")
                     summary = json.dumps(res.get("plan", []), indent=2)
@@ -220,8 +360,10 @@ class AuraDesktopHUD:
                     artifacts = res.get("artifacts", {})
                     pretty = json.dumps(artifacts, indent=2) if artifacts else json.dumps(res, indent=2)
                     self.root.after(0, lambda: self._set_log(f"Status: {status.upper()}", pretty, approve=False))
+                self.root.after(0, lambda: self._say(spoken))
             except Exception as exc:
                 self.root.after(0, lambda: self._set_log("Execution Error", str(exc), approve=False))
+                self.root.after(0, lambda: self._say("Execution encountered an error."))
             finally:
                 self.root.after(0, lambda: self.run_btn.config(state="normal", text="Run"))
 
@@ -233,22 +375,28 @@ class AuraDesktopHUD:
         sid = self.pending_session_id
         self.pending_session_id = None
         self._set_log(f"Resuming approved session {sid}...", "Executing gated action...")
+        self._say("Approved. Resuming execution.")
 
         def _worker():
             try:
                 res = api_request(f"/api/v1/sessions/{sid}/resume", method="POST", timeout=90)
                 pretty = json.dumps(res.get("artifacts", res), indent=2)
+                spoken = self._summarize_response(res)
                 self.root.after(0, lambda: self._set_log("Approved & Completed", pretty, approve=False))
+                self.root.after(0, lambda: self._say(spoken))
             except Exception as exc:
                 self.root.after(0, lambda: self._set_log("Resume Error", str(exc), approve=False))
 
         threading.Thread(target=_worker, daemon=True).start()
 
     def emergency_stop(self):
+        self.voice.stop_speaking()
+
         def _worker():
             try:
                 res = api_request("/api/v1/emergency-stop", method="POST", timeout=5)
                 self.root.after(0, lambda: self._set_log("EMERGENCY STOP TRIGGERED", json.dumps(res, indent=2)))
+                self.root.after(0, lambda: self._say("Emergency stop activated. All agents halted."))
             except Exception as exc:
                 self.root.after(0, lambda: self._set_log("Emergency Stop Error", str(exc)))
 
